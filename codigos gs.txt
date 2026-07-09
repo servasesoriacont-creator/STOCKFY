@@ -1,0 +1,710 @@
+// ============================================================
+//   CONFIGURACIÓN GLOBAL
+// ============================================================
+const CONFIG_ESTUDIO = {
+  TOKEN_API: 'fb181067f652974e39b8a60ee8037bf92284f0185b7cc6608c627b55364a3489',
+  CARPETA_RAIZ_ID: '1IqZukxpEViNUbl1iB0BDhsi_mlD-j2cx52KX8jEUmgs'
+};
+
+// Constantes de nombres de hojas
+const SHEET_USUARIOS = 'Usuarios';
+const SHEET_COMPRAS = 'Compras';
+const SHEET_VENTAS = 'Ventas';
+
+// Nombres de columnas
+const HEADER_COMPRAS = ['FECHA', 'TIPO_DOC', 'SERIE_NUM', 'RUC_PROVEEDOR', 'PROVEEDOR', 'CODIGO', 'ARTICULO', 'CATEGORIA', 'CANTIDAD', 'PRECIO_UNITARIO', 'SUBTOTAL', 'IGV', 'TOTAL'];
+const HEADER_VENTAS = ['FECHA', 'TIPO_DOC', 'CORRELATIVO', 'DOCUMENTO_CLIENTE', 'CLIENTE', 'EMAIL', 'CODIGO', 'ARTICULO', 'CANTIDAD', 'PRECIO_UNITARIO', 'SUBTOTAL', 'IGV', 'TOTAL'];
+
+// ============================================================
+//   PUNTO DE ENTRADA PARA GOOGLE APPS SCRIPT
+// ============================================================
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('STOCKFY - Sistema Contable')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+// ============================================================
+//   CONEXIÓN SEGURA CON GOOGLE DRIVE
+// ============================================================
+function obtenerORecursoEmpresa(nombreEmpresa, carpetaDestino) {
+  try {
+    var empresaSegura = (nombreEmpresa && typeof nombreEmpresa === 'string') ? nombreEmpresa.trim() : 'EMPRESA_GENERAL';
+    var nombreLimpio = empresaSegura.replace(/[^a-zA-Z0-9]/g, '_');
+    
+    if (nombreLimpio === '' || nombreLimpio === '____') {
+      nombreLimpio = 'EMPRESA_ANONIMA';
+    }
+    
+    var nombreArchivoVentasCompras = 'BD_CONTABLE_' + nombreLimpio;
+    var carpetaEmpresa = carpetaDestino;
+    
+    // Si no se pasa carpeta, usar la raíz de configuración
+    if (!carpetaEmpresa) {
+      var carpetaId = (CONFIG_ESTUDIO && typeof CONFIG_ESTUDIO.CARPETA_RAIZ_ID === 'string') ? CONFIG_ESTUDIO.CARPETA_RAIZ_ID.trim() : '';
+      
+      if (carpetaId !== '') {
+        try {
+          carpetaEmpresa = DriveApp.getFolderById(carpetaId);
+        } catch (e) {
+          carpetaEmpresa = DriveApp.getRootFolder();
+        }
+      } else {
+        carpetaEmpresa = DriveApp.getRootFolder();
+      }
+    }
+    
+    // Buscar archivo existente
+    var archivos = carpetaEmpresa.getFilesByName(nombreArchivoVentasCompras);
+    if (archivos.hasNext()) {
+      var archivoExistente = archivos.next();
+      return SpreadsheetApp.open(archivoExistente);
+    }
+    
+    // Crear nuevo archivo si no existe
+    var nuevoSs = SpreadsheetApp.create(nombreArchivoVentasCompras);
+    var copiaArchivo = DriveApp.getFileById(nuevoSs.getId());
+    
+    // Mover a la carpeta destino
+    carpetaEmpresa.addFile(copiaArchivo);
+    
+    try {
+      DriveApp.getRootFolder().removeFile(copiaArchivo);
+    } catch (e) {
+      var parents = copiaArchivo.getParents();
+      while (parents.hasNext()) {
+        var p = parents.next();
+        if (p.getId() !== carpetaEmpresa.getId()) {
+          p.removeFile(copiaArchivo);
+        }
+      }
+    }
+    
+    // Crear hojas y encabezados
+    var wsCompras = nuevoSs.getActiveSheet();
+    wsCompras.setName(SHEET_COMPRAS);
+    wsCompras.appendRow(HEADER_COMPRAS);
+    
+    var wsVentas = nuevoSs.insertSheet(SHEET_VENTAS);
+    wsVentas.appendRow(HEADER_VENTAS);
+    
+    return nuevoSs;
+  } catch (error) {
+    Logger.log('Error en obtenerORecursoEmpresa: ' + error.message);
+    throw error;
+  }
+}
+
+// ============================================================
+//   VALIDACIÓN DE LOGUEO + AUTOMATIZACIÓN DE CARPETAS POR USUARIO
+// ============================================================
+function validarCredenciales(usuarioIngresado, contrasenaIngresada) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(SHEET_USUARIOS);
+    
+    if (!sheet) {
+      return {
+        success: false,
+        message: 'Error interno: Falta la pestaña "Usuarios" en la Matriz.'
+      };
+    }
+    
+    var data = sheet.getDataRange().getValues();
+    
+    for (var i = 1; i < data.length; i++) {
+      var dbUsuario = (data[i][1] && data[i][1].toString()) ? data[i][1].toString().trim() : '';
+      var dbContrasena = (data[i][2] && data[i][2].toString()) ? data[i][2].toString().trim() : '';
+      
+      if (dbUsuario === usuarioIngresado.trim() && dbContrasena === contrasenaIngresada.trim()) {
+        
+        var idEmpresa = (data[i][0] && data[i][0].toString()) ? data[i][0].toString() : '';
+        var nombreEmpresa = (data[i][3] && data[i][3].toString()) ? data[i][3].toString() : '';
+        var rucEmpresa = (data[i][4] && data[i][4].toString()) ? data[i][4].toString() : '';
+        var direccionEmp = (data[i][5] && data[i][5].toString()) ? data[i][5].toString() : '';
+        
+        var idCarpetaDrive = (data[i][6] && data[i][6].toString()) ? data[i][6].toString().trim() : '';
+        var idSheetEmpresa = (data[i][7] && data[i][7].toString()) ? data[i][7].toString().trim() : '';
+        
+        // Automatizar carpeta y hoja si no existen
+        if (idCarpetaDrive === '' || idSheetEmpresa === '') {
+          try {
+            var carpetaRaiz;
+            
+            if (CONFIG_ESTUDIO && typeof CONFIG_ESTUDIO.CARPETA_RAIZ_ID === 'string' && CONFIG_ESTUDIO.CARPETA_RAIZ_ID.trim() !== '') {
+              try {
+                carpetaRaiz = DriveApp.getFolderById(CONFIG_ESTUDIO.CARPETA_RAIZ_ID.trim());
+              } catch (errId) {
+                carpetaRaiz = DriveApp.getRootFolder();
+              }
+            } else {
+              carpetaRaiz = DriveApp.getRootFolder();
+            }
+            
+            // Crear o buscar subcarpeta
+            var subCarpetas = carpetaRaiz.getFoldersByName('STOCKFY_' + nombreEmpresa);
+            var nuevaCarpeta;
+            
+            if (subCarpetas.hasNext()) {
+              nuevaCarpeta = subCarpetas.next();
+            } else {
+              nuevaCarpeta = carpetaRaiz.createFolder('STOCKFY_' + nombreEmpresa);
+            }
+            
+            idCarpetaDrive = nuevaCarpeta.getId();
+            
+            var libroContable = obtenerORecursoEmpresa(nombreEmpresa, nuevaCarpeta);
+            idSheetEmpresa = libroContable.getId();
+            
+            // Guardar IDs en la hoja de usuarios
+            sheet.getRange(i + 1, 7).setValue(idCarpetaDrive);
+            sheet.getRange(i + 1, 8).setValue(idSheetEmpresa);
+            
+            SpreadsheetApp.flush();
+          } catch (errDrive) {
+            return {
+              success: false,
+              message: 'Error al automatizar Drive: ' + errDrive.message
+            };
+          }
+        }
+        
+        var objetoEmpresa = {
+          id: idEmpresa,
+          nombre: nombreEmpresa,
+          ruc: rucEmpresa,
+          direccion: direccionEmp,
+          folderId: idCarpetaDrive,
+          sheetId: idSheetEmpresa
+        };
+        
+        return {
+          success: true,
+          empresa: objetoEmpresa
+        };
+      }
+    }
+    
+    return {
+      success: false,
+      message: 'Usuario o contraseña incorrectos.'
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Error en el servidor: ' + error.message
+    };
+  }
+}
+
+// ============================================================
+//   APIS DE CONSULTA TRIBUTARIA (POST A APIPERU.DEV)
+// ============================================================
+function consultarApiRucBackend(ruc) {
+  try {
+    var url = 'https://apiperu.dev/api/ruc';
+    var payload = { ruc: ruc.toString().trim() };
+    
+    var opciones = {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + CONFIG_ESTUDIO.TOKEN_API,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json'
+      },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
+    
+    var respuesta = UrlFetchApp.fetch(url, opciones);
+    var json = JSON.parse(respuesta.getContentText());
+    
+    if (json && json.success && json.data) {
+      return json.data.nombre_o_razon_social || json.data.razon_social || 'PROVEEDOR SIN NOMBRE';
+    }
+    
+    return 'PROVEEDOR NO ENCONTRADO';
+  } catch (e) {
+    Logger.log('Error en consultarApiRucBackend: ' + e.message);
+    return 'PROVEEDOR NO ENCONTRADO';
+  }
+}
+
+function consultarApiClienteBackend(documento) {
+  try {
+    var docLimpio = documento.toString().trim();
+    var tipoDoc = (docLimpio.length === 8) ? 'dni' : 'ruc';
+    var url = 'https://apiperu.dev/api/' + tipoDoc;
+    
+    var payload = {};
+    if (tipoDoc === 'dni') {
+      payload['dni'] = docLimpio;
+    } else {
+      payload['ruc'] = docLimpio;
+    }
+    
+    var opciones = {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + CONFIG_ESTUDIO.TOKEN_API,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json'
+      },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
+    
+    var respuesta = UrlFetchApp.fetch(url, opciones);
+    var json = JSON.parse(respuesta.getContentText());
+    
+    if (json && json.success && json.data) {
+      var nombre = json.data.nombre_completo || json.data.nombre_o_razon_social || json.data.razon_social || 'CLIENTE ENCONTRADO';
+      var emailSimulado = json.data.correo || '';
+      
+      return {
+        nombre: nombre,
+        email: emailSimulado
+      };
+    }
+    
+    return {
+      nombre: 'NO ENCONTRADO',
+      email: ''
+    };
+  } catch (e) {
+    Logger.log('Error en consultarApiClienteBackend: ' + e.message);
+    return {
+      nombre: 'NO ENCONTRADO',
+      email: ''
+    };
+  }
+}
+
+// ============================================================
+//   PROCESAMIENTO DE TRANSACCIONES + RECONSTRUCCIÓN KARDEX PEPS
+// ============================================================
+function obtenerMetricasYAlmacen(idEmpresa) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetUser = ss.getSheetByName(SHEET_USUARIOS);
+    var idSheetEmpresa = '';
+    
+    if (sheetUser) {
+      var dUser = sheetUser.getDataRange().getValues();
+      for (var i = 1; i < dUser.length; i++) {
+        if ((dUser[i][0] && dUser[i][0].toString()) === idEmpresa.toString()) {
+          idSheetEmpresa = (dUser[i][7] && dUser[i][7].toString()) ? dUser[i][7].toString().trim() : '';
+          break;
+        }
+      }
+    }
+    
+    if (idSheetEmpresa === '') {
+      return {
+        success: false,
+        error: 'No se halló el libro contable de la empresa asociada.'
+      };
+    }
+    
+    var dbContable = SpreadsheetApp.openById(idSheetEmpresa);
+    var wsCompras = dbContable.getSheetByName(SHEET_COMPRAS);
+    var wsVentas = dbContable.getSheetByName(SHEET_VENTAS);
+    
+    var totalCompras = 0, totalVentas = 0, opsVentas = 0;
+    var biCompras = 0, igvCompras = 0, biVentas = 0, igvVentas = 0;
+    
+    var lotesInventario = {};  // Almacén de lotes para PEPS
+    var histInventario = {};   // Resumen final para el Kardex visual
+    
+    var limpiarNumero = function(valor) {
+      if (!valor) return 0;
+      var str = valor.toString().replace(/[^0-9.-]/g, '');
+      return parseFloat(str) || 0;
+    };
+    
+    // 1. PROCESAR ENTRADAS (COMPRAS)
+    if (wsCompras && wsCompras.getLastRow() > 1) {
+      var dComp = wsCompras.getDataRange().getValues();
+      for (var c = 1; c < dComp.length; c++) {
+        var sub = limpiarNumero(dComp[c][10]);
+        var igv = limpiarNumero(dComp[c][11]);
+        var tot = limpiarNumero(dComp[c][12]);
+        
+        biCompras += sub;
+        igvCompras += igv;
+        totalCompras += tot;
+        
+        var cod = (dComp[c][5] && dComp[c][5].toString()) ? dComp[c][5].toString().trim() : '';
+        var art = (dComp[c][6] && dComp[c][6].toString()) ? dComp[c][6].toString().trim() : '';
+        var cant = limpiarNumero(dComp[c][8]);
+        var puConIgv = limpiarNumero(dComp[c][9]);  // Costo Unitario con IGV
+        var biUnitario = puConIgv / 1.18;           // Base Imponible Unitaria
+        
+        if (cod !== '') {
+          // Inicializar resúmenes
+          if (!histInventario[cod]) {
+            histInventario[cod] = {
+              codigo: cod,
+              articulo: art,
+              entradas: 0,
+              salidas: 0,
+              stockActual: 0,
+              precioCompraConIgv: puConIgv,
+              biUnitario: biUnitario,
+              puVentaBI: 0
+            };
+            lotesInventario[cod] = [];
+          }
+          
+          histInventario[cod].entradas += cant;
+          histInventario[cod].stockActual += cant;
+          histInventario[cod].precioCompraConIgv = puConIgv;
+          histInventario[cod].biUnitario = biUnitario;
+          
+          // Guardar lote para el cálculo PEPS posterior
+          lotesInventario[cod].push({
+            cantidad: cant,
+            pu: puConIgv,
+            bi: biUnitario
+          });
+        }
+      }
+    }
+    
+    // 2. PROCESAR SALIDAS (VENTAS) APLICANDO PEPS
+    if (wsVentas && wsVentas.getLastRow() > 1) {
+      var dVent = wsVentas.getDataRange().getValues();
+      opsVentas = dVent.length - 1;
+      
+      for (var v = 1; v < dVent.length; v++) {
+        var sub = limpiarNumero(dVent[v][10]);
+        var igv = limpiarNumero(dVent[v][11]);
+        var tot = limpiarNumero(dVent[v][12]);
+        
+        biVentas += sub;
+        igvVentas += igv;
+        totalVentas += tot;
+        
+        var cod = (dVent[v][6] && dVent[v][6].toString()) ? dVent[v][6].toString().trim() : '';
+        var art = (dVent[v][7] && dVent[v][7].toString()) ? dVent[v][7].toString().trim() : '';
+        var cantSalida = limpiarNumero(dVent[v][8]);
+        
+        if (cod !== '') {
+          if (!histInventario[cod]) {
+            histInventario[cod] = {
+              codigo: cod,
+              articulo: art,
+              entradas: 0,
+              salidas: 0,
+              stockActual: 0,
+              precioCompraConIgv: 0,
+              biUnitario: 0,
+              puVentaBI: 0
+            };
+            lotesInventario[cod] = [];
+          }
+          
+          histInventario[cod].salidas += cantSalida;
+          histInventario[cod].stockActual -= cantSalida;
+          
+          // LÓGICA DE DESCONTAR LOTES PEPS (Primeras Entradas, Primeras Salidas)
+          var auxCant = cantSalida;
+          while (auxCant > 0 && lotesInventario[cod] && lotesInventario[cod].length > 0) {
+            var primerLote = lotesInventario[cod][0];
+            if (primerLote.cantidad <= auxCant) {
+              auxCant -= primerLote.cantidad;
+              lotesInventario[cod].shift();  // Se agota por completo el lote antiguo
+            } else {
+              primerLote.cantidad -= auxCant;  // Se resta parcialmente de este lote antiguo
+              auxCant = 0;
+            }
+          }
+        }
+      }
+    }
+    
+    // 3. Reajustar el costo sugerido dinámico del Kardex basándose en el lote PEPS vigente
+    var listaInventario = [];
+    for (var k in histInventario) {
+      if (lotesInventario[k] && lotesInventario[k].length > 0) {
+        // El precio unitario actual bajo PEPS es el del lote más antiguo que conserve stock
+        histInventario[k].precioCompraConIgv = lotesInventario[k][0].pu;
+        histInventario[k].biUnitario = lotesInventario[k][0].bi;
+      }
+      
+      // Calcular precio sugerido de venta (margen del 30% por defecto)
+      histInventario[k].puVentaBI = histInventario[k].biUnitario * 1.30;
+      
+      listaInventario.push(histInventario[k]);
+    }
+    
+    return {
+      success: true,
+      totales: {
+        compras: totalCompras,
+        ventas: totalVentas,
+        opsVentas: opsVentas,
+        biCompras: biCompras,
+        igvCompras: igvCompras,
+        biVentas: biVentas,
+        igvVentas: igvVentas
+      },
+      inventario: listaInventario
+    };
+    
+  } catch (err) {
+    Logger.log('Error en obtenerMetricasYAlmacen: ' + err.message);
+    return {
+      success: false,
+      error: err.message
+    };
+  }
+}
+
+function obtenerProximoCorrelativoVenta(idEmpresa, tipoDoc) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetUser = ss.getSheetByName(SHEET_USUARIOS);
+    var idSheetEmpresa = '';
+    
+    if (sheetUser) {
+      var dUser = sheetUser.getDataRange().getValues();
+      for (var i = 1; i < dUser.length; i++) {
+        if ((dUser[i][0] && dUser[i][0].toString()) === idEmpresa.toString()) {
+          idSheetEmpresa = (dUser[i][7] && dUser[i][7].toString()) ? dUser[i][7].toString().trim() : '';
+          break;
+        }
+      }
+    }
+    
+    if (idSheetEmpresa === '') {
+      return 'F001-00000001';
+    }
+    
+    var dbContable = SpreadsheetApp.openById(idSheetEmpresa);
+    var wsVentas = dbContable.getSheetByName(SHEET_VENTAS);
+    var contador = 0;
+    
+    if (wsVentas && wsVentas.getLastRow() > 1) {
+      var data = wsVentas.getDataRange().getValues();
+      for (var i = 1; i < data.length; i++) {
+        if ((data[i][1] && data[i][1].toString()) === tipoDoc) {
+          contador++;
+        }
+      }
+    }
+    
+    var siguiente = contador + 1;
+    var prefijo = (tipoDoc === 'FACTURA') ? 'F001-' : 'B001-';
+    var numFormateado = ('00000000' + siguiente).slice(-8);
+    
+    return prefijo + numFormateado;
+  } catch (e) {
+    Logger.log('Error en obtenerProximoCorrelativoVenta: ' + e.message);
+    return (tipoDoc === 'FACTURA') ? 'F001-00000001' : 'B001-00000001';
+  }
+}
+
+// ============================================================
+//   PROCESAMIENTO DE COMPRAS
+// ============================================================
+function procesarGuardadoFinalCompras(cabecera, items) {
+  try {
+    // Validación básica
+    if (!cabecera || !cabecera.sheetId) {
+      throw new Error('El ID de la hoja (sheetId) no ha llegado al servidor.');
+    }
+    
+    var idLimpio = cabecera.sheetId.toString().trim();
+    
+    if (idLimpio.length < 30) {
+      throw new Error('El ID recibido no parece válido: ' + idLimpio);
+    }
+    
+    var dbContable = SpreadsheetApp.openById(idLimpio);
+    var hoja = dbContable.getSheetByName(SHEET_COMPRAS);
+    
+    if (!hoja) {
+      throw new Error('No encontré la pestaña "Compras" en el archivo.');
+    }
+    
+    // Procesar cada ítem
+    items.forEach(function(item) {
+      var cantidadNum = parseFloat(item.cantidad) || 0;
+      var precioNum = parseFloat(item.pu) || 0;
+      var subtotal = cantidadNum * precioNum;
+      var igv = subtotal * 0.18;
+      var total = subtotal + igv;
+      
+      hoja.appendRow([
+        cabecera.fecha,
+        cabecera.tipoDocumento,
+        cabecera.numeroDocumento,
+        cabecera.rucProveedor,
+        cabecera.proveedorNombre,
+        item.codigo,
+        item.articulo,
+        item.categoria,
+        cantidadNum,
+        precioNum,
+        subtotal,
+        igv,
+        total
+      ]);
+    });
+    
+    SpreadsheetApp.flush();
+    
+    return {
+      success: true,
+      message: 'Guardado correctamente'
+    };
+    
+  } catch (err) {
+    Logger.log('Error en procesarGuardadoFinalCompras: ' + err.message);
+    return {
+      success: false,
+      message: err.toString()
+    };
+  }
+}
+
+// ============================================================
+//   PROCESAMIENTO DE VENTAS
+// ============================================================
+function procesarEmisionUnica(cabecera, matrizVentas) {
+  try {
+    // Validar que haya datos
+    if (!cabecera || !cabecera.correlativo || !matrizVentas || matrizVentas.length === 0) {
+      throw new Error('Datos incompletos para la emisión.');
+    }
+    
+    // Obtener la hoja de ventas
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetUser = ss.getSheetByName(SHEET_USUARIOS);
+    var idSheetEmpresa = '';
+    
+    if (sheetUser) {
+      var dUser = sheetUser.getDataRange().getValues();
+      for (var i = 1; i < dUser.length; i++) {
+        if ((dUser[i][0] && dUser[i][0].toString()) === cabecera.empresaId.toString()) {
+          idSheetEmpresa = (dUser[i][7] && dUser[i][7].toString()) ? dUser[i][7].toString().trim() : '';
+          break;
+        }
+      }
+    }
+    
+    if (idSheetEmpresa === '') {
+      throw new Error('No se encontró la hoja de la empresa.');
+    }
+    
+    var dbContable = SpreadsheetApp.openById(idSheetEmpresa);
+    var wsVentas = dbContable.getSheetByName(SHEET_VENTAS);
+    
+    if (!wsVentas) {
+      throw new Error('No se encontró la hoja de Ventas.');
+    }
+    
+    // Registrar cada línea de venta
+    matrizVentas.forEach(function(item) {
+      var cantidadNum = parseFloat(item.cantidad) || 0;
+      var puBi = parseFloat(item.puBI) || 0;
+      var subtotal = cantidadNum * puBi;
+      var igv = subtotal * 0.18;
+      var total = subtotal + igv;
+      
+      wsVentas.appendRow([
+        cabecera.fecha,
+        cabecera.tipoDoc,
+        cabecera.correlativo,
+        cabecera.documentoCliente,
+        cabecera.clienteNombre,
+        cabecera.email,
+        item.codigo,
+        item.articulo,
+        cantidadNum,
+        puBi,
+        subtotal,
+        igv,
+        total
+      ]);
+    });
+    
+    SpreadsheetApp.flush();
+    
+    // Generar PDF (simulado)
+    var archivoPdf = generarPdfFactura(cabecera, matrizVentas);
+    var folder = DriveApp.getFolderById(CONFIG_ESTUDIO.CARPETA_RAIZ_ID);
+    var file = folder.createFile(archivoPdf);
+    
+    // Enviar email si se proporciona
+    if (cabecera.email && cabecera.email.trim() !== '') {
+      try {
+        MailApp.sendEmail({
+          to: cabecera.email,
+          subject: 'Comprobante: ' + cabecera.correlativo,
+          body: 'Hola ' + cabecera.clienteNombre + ',\n\nAdjunto tu comprobante de venta.',
+          attachments: [archivoPdf]
+        });
+      } catch (emailError) {
+        Logger.log('Advertencia: No se pudo enviar el email - ' + emailError.message);
+      }
+    }
+    
+    return {
+      success: true,
+      url: file.getUrl(),
+      message: 'Comprobante emitido con éxito'
+    };
+    
+  } catch (err) {
+    Logger.log('Error en procesarEmisionUnica: ' + err.message);
+    return {
+      success: false,
+      message: err.toString()
+    };
+  }
+}
+
+// ============================================================
+//   GENERACIÓN DE PDF (PLANTILLA SIMPLIFICADA)
+// ============================================================
+function generarPdfFactura(cabecera, items) {
+  try {
+    var htmlTemplate = HtmlService.createTemplateFromFile('PlantillaFactura');
+    
+    // Pasar datos a la plantilla
+    htmlTemplate.cabecera = cabecera;
+    htmlTemplate.items = items;
+    
+    var htmlContent = htmlTemplate.evaluate().getContent();
+    var blob = Utilities.newBlob(htmlContent, 'text/html', 'factura.html');
+    var pdf = blob.getAs('application/pdf');
+    pdf.setName('Comprobante_' + cabecera.correlativo + '.pdf');
+    
+    return pdf;
+  } catch (error) {
+    Logger.log('Error en generarPdfFactura: ' + error.message);
+    // Retornar blob vacío en caso de error
+    return Utilities.newBlob('Error generando PDF', 'text/plain', 'error.txt');
+  }
+}
+
+// ============================================================
+//   FUNCIONES AUXILIARES PARA VERIFICACIÓN
+// ============================================================
+function verificarConfiguracion() {
+  Logger.log('=== VERIFICACIÓN DE CONFIGURACIÓN ===');
+  Logger.log('TOKEN_API: ' + (CONFIG_ESTUDIO.TOKEN_API ? 'Configurado' : 'NO CONFIGURADO'));
+  Logger.log('CARPETA_RAIZ_ID: ' + (CONFIG_ESTUDIO.CARPETA_RAIZ_ID ? CONFIG_ESTUDIO.CARPETA_RAIZ_ID : 'NO CONFIGURADO'));
+  
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    Logger.log('Hoja activa: ' + ss.getName());
+    
+    var sheetUsuarios = ss.getSheetByName(SHEET_USUARIOS);
+    Logger.log('Hoja "Usuarios": ' + (sheetUsuarios ? 'Existe' : 'NO EXISTE'));
+  } catch (error) {
+    Logger.log('Error: ' + error.message);
+  }
+}

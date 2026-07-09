@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body { 
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+        padding: 30px; 
+        color: #333; 
+        background: #f5f5f5;
+      }
+      .contenedor { 
+        background: white; 
+        padding: 40px; 
+        max-width: 800px; 
+        margin: 0 auto; 
+        box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        border-radius: 8px;
+      }
+      .header { 
+        border-bottom: 3px solid #1e40af; 
+        padding-bottom: 20px; 
+        margin-bottom: 30px;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+      }
+      .empresa-info h1 { 
+        font-size: 24px; 
+        font-weight: bold; 
+        color: #1e40af;
+        margin-bottom: 8px;
+      }
+      .empresa-info p { 
+        font-size: 12px; 
+        color: #666; 
+        line-height: 1.6;
+        margin-bottom: 4px;
+      }
+      .doc-type {
+        text-align: right;
+      }
+      .doc-type h2 { 
+        font-size: 20px; 
+        color: #1e40af;
+        margin-bottom: 4px;
+      }
+      .doc-type p {
+        font-size: 12px;
+        color: #666;
+      }
+      .cliente-info {
+        background: #f8f9fa;
+        padding: 15px;
+        border-radius: 6px;
+        margin-bottom: 25px;
+        border-left: 4px solid #1e40af;
+      }
+      .cliente-info p {
+        font-size: 12px;
+        margin-bottom: 6px;
+        color: #333;
+      }
+      .cliente-info strong {
+        color: #1e40af;
+      }
+      table { 
+        width: 100%; 
+        border-collapse: collapse; 
+        margin-bottom: 25px;
+      }
+      thead {
+        background: #1e40af;
+        color: white;
+      }
+      th { 
+        text-align: left; 
+        padding: 12px 10px;
+        font-weight: 600;
+        font-size: 12px;
+        border: 1px solid #1e40af;
+      }
+      td { 
+        padding: 10px; 
+        border: 1px solid #e0e0e0;
+        font-size: 12px;
+      }
+      tbody tr:nth-child(even) {
+        background: #f9f9f9;
+      }
+      tbody tr:hover {
+        background: #f0f0f0;
+      }
+      .text-right {
+        text-align: right;
+      }
+      .text-center {
+        text-align: center;
+      }
+      .totales { 
+        margin-top: 30px;
+        text-align: right;
+      }
+      .totales-row {
+        display: flex;
+        justify-content: flex-end;
+        margin-bottom: 8px;
+        font-size: 12px;
+      }
+      .totales-label {
+        width: 200px;
+        text-align: right;
+        padding-right: 15px;
+        color: #666;
+      }
+      .totales-valor {
+        width: 120px;
+        text-align: right;
+        font-weight: 600;
+        color: #333;
+      }
+      .totales-row.total {
+        border-top: 2px solid #1e40af;
+        border-bottom: 2px solid #1e40af;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        margin: 15px 0;
+        font-size: 14px;
+        font-weight: bold;
+        color: #1e40af;
+      }
+      .totales-row.total .totales-valor {
+        color: #1e40af;
+        font-size: 16px;
+      }
+      .footer {
+        margin-top: 40px;
+        padding-top: 20px;
+        border-top: 1px solid #ddd;
+        text-align: center;
+        font-size: 11px;
+        color: #999;
+      }
+      .numero-items {
+        background: #e3f2fd;
+        padding: 8px 12px;
+        border-radius: 4px;
+        display: inline-block;
+        font-size: 11px;
+        color: #1e40af;
+        font-weight: 600;
+        margin-bottom: 15px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="contenedor">
+      
+      <div class="header">
+        <div class="empresa-info">
+          <h1>STOCKFY SYSTEM</h1>
+          <p><strong>Empresa:</strong> <?= cabecera.clienteNombre ?></p>
+          <p><strong>RUC:</strong> <?= cabecera.empresaRuc || 'N/A' ?></p>
+          <p><strong>Dirección:</strong> <?= cabecera.empresaDireccion || 'N/A' ?></p>
+        </div>
+        <div class="doc-type">
+          <h2><?= cabecera.tipoDoc === 'FACTURA' ? 'FACTURA ELECTRÓNICA' : 'BOLETA DE VENTA' ?></h2>
+          <p>Correlativo: <strong><?= cabecera.correlativo ?></strong></p>
+          <p>Fecha: <strong><?= cabecera.fecha ?></strong></p>
+        </div>
+      </div>
+
+      <div class="cliente-info">
+        <p><strong>CLIENTE:</strong> <?= cabecera.clienteNombre ?></p>
+        <p><strong>DOCUMENTO:</strong> <?= cabecera.documentoCliente ?></p>
+        <p><strong>EMAIL:</strong> <?= cabecera.email ?></p>
+      </div>
+
+      <div class="numero-items">
+        <?= items.length ?> ARTÍCULOS
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Código</th>
+            <th>Descripción</th>
+            <th class="text-center">Cantidad</th>
+            <th class="text-right">P. Unitario (S/.)</th>
+            <th class="text-right">Subtotal (S/.)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <? for (var i = 0; i < items.length; i++) { ?>
+          <tr>
+            <td><?= items[i].codigo || 'N/A' ?></td>
+            <td><?= items[i].articulo ?></td>
+            <td class="text-center"><?= Number(items[i].cantidad).toFixed(2) ?></td>
+            <td class="text-right"><?= Number(items[i].puBI).toFixed(2) ?></td>
+            <td class="text-right"><?= Number(items[i].subtotalBI).toFixed(2) ?></td>
+          </tr>
+          <? } ?>
+        </tbody>
+      </table>
+
+      <div class="totales">
+        <div class="totales-row">
+          <div class="totales-label">Base Imponible (BI):</div>
+          <div class="totales-valor">S/. <?= Number(cabecera.baseImponible).toFixed(2) ?></div>
+        </div>
+        <div class="totales-row">
+          <div class="totales-label">I.G.V. (18%):</div>
+          <div class="totales-valor">S/. <?= Number(cabecera.igv).toFixed(2) ?></div>
+        </div>
+        <div class="totales-row total">
+          <div class="totales-label">TOTAL A PAGAR:</div>
+          <div class="totales-valor">S/. <?= Number(cabecera.total).toFixed(2) ?></div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <p>Documento generado automáticamente por STOCKFY - Sistema de Control Contable Multiempresa</p>
+        <p>Gracias por su compra. Para consultas, contáctenos a través de nuestro sitio web.</p>
+      </div>
+
+    </div>
+  </body>
+</html>
